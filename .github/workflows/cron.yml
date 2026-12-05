@@ -1,0 +1,50 @@
+name: northstar-cron
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: northstar-cron
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: github.event.schedule != '17 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Northstar dispatcher
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          code=$(curl -sS -o /tmp/dispatch.json -w '%{http_code}' \
+            -H "authorization: Bearer $CRON_SECRET" \
+            https://northstar-iota-mauve.vercel.app/api/cron/dispatch)
+          echo "http_status=$code"
+          cat /tmp/dispatch.json
+          test "$code" = "200"
+
+  heartbeat:
+    if: github.event.schedule == '17 3 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stamp heartbeat
+        run: |
+          echo "last heartbeat: $(date -u +%Y-%m-%dT%H:%M:%SZ)" > heartbeat.txt
+          git config user.name "northstar-cron"
+          git config user.email "northstar-cron@users.noreply.github.com"
+          git add heartbeat.txt
+          if git diff --cached --quiet; then
+            echo "no change"
+          else
+            git commit -m "heartbeat $(date -u +%Y-%m-%d)"
+            git push
+          fi
